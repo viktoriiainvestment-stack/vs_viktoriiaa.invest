@@ -11,7 +11,7 @@ import db
 import seed
 import telegram_bot
 import quiz_bot
-from notifications import notify_admin
+from notifications import notify_admin, lead_url
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN")
 LEAD_WEBHOOK_TOKEN = os.environ.get("LEAD_WEBHOOK_TOKEN")
@@ -248,7 +248,11 @@ def webhook_lead():
         "leadSource": source,
         "notes": notes,
     })
-    notify_admin(f"🆕 Новий лід ({source}): {name or phone or '(без імені)'}")
+    msg = f"🆕 Новий лід ({source}): {name or phone or '(без імені)'}"
+    url = lead_url(lead["id"])
+    if url:
+        msg += f"\n{url}"
+    notify_admin(msg)
     return jsonify(lead), 201
 
 
@@ -270,8 +274,14 @@ def _digest_loop():
         if enabled and now.hour == digest_hour and last_sent_date != today:
             due = db.leads_with_tasks_due(today)
             if due:
-                lines = [f"— {l['name'] or l['phone']}: {l['nextAction']} ({l['nextActionAt']})" for l in due]
-                notify_admin("📋 Завдання на сьогодні:\n" + "\n".join(lines))
+                lines = []
+                for l in due:
+                    line = f"— {l['name'] or l['phone']}: {l['nextAction']} ({l['nextActionAt']})"
+                    url = lead_url(l["id"])
+                    if url:
+                        line += f"\n{url}"
+                    lines.append(line)
+                notify_admin("📋 Завдання на сьогодні:\n\n" + "\n\n".join(lines))
             last_sent_date = today
         time.sleep(60)
 

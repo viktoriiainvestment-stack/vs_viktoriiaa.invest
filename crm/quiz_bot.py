@@ -20,7 +20,7 @@ from telebot import types
 
 import quiz_data as qd
 from db import create_lead
-from notifications import notify_admin
+from notifications import notify_admin, lead_url
 
 TOKEN = os.environ.get("QUIZ_BOT_TOKEN")
 bot = telebot.TeleBot(TOKEN) if TOKEN else None
@@ -225,7 +225,11 @@ def _finalize_lead(chat_id, session, call_time_label, fallback_name=""):
         "nextAction": next_action,
         "nextActionAt": next_action_at,
     })
-    notify_admin(f"🆕 Новий лід (квіз): {lead['name'] or lead['phone']}")
+    msg = f"🆕 Новий лід (квіз): {lead['name'] or lead['phone']}"
+    url = lead_url(lead["id"])
+    if url:
+        msg += f"\n{url}"
+    notify_admin(msg)
     bot.send_message(chat_id, qd.THANK_YOU_TEXT)
     del _sessions[chat_id]
 

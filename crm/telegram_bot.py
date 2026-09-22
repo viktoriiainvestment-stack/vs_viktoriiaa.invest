@@ -7,7 +7,15 @@ import telebot
 from telebot import types
 
 from db import find_by_channel, create_lead, update_lead
-from notifications import notify_admin
+from notifications import notify_admin, lead_url
+
+
+def _notify_new_lead(prefix, lead, extra=""):
+    msg = f"{prefix}{extra}"
+    url = lead_url(lead["id"])
+    if url:
+        msg += f"\n{url}"
+    notify_admin(msg)
 
 TOKEN = os.environ.get("TELEGRAM_CRM_BOT_TOKEN")
 bot = telebot.TeleBot(TOKEN) if TOKEN else None
@@ -41,14 +49,14 @@ if bot:
         chat_id = str(message.chat.id)
         lead = find_by_channel("telegram", chat_id)
         if not lead:
-            create_lead({
+            new_lead = create_lead({
                 "name": message.from_user.full_name or "",
                 "stage": "cold",
                 "channel": "telegram",
                 "externalId": chat_id,
                 "notes": "Розпочав діалог у Telegram",
             })
-            notify_admin(f"🆕 Новий лід (Telegram): {message.from_user.full_name or chat_id}")
+            _notify_new_lead("🆕 Новий лід (Telegram): ", new_lead, message.from_user.full_name or chat_id)
         bot.send_message(chat_id, WELCOME, reply_markup=_contact_keyboard())
 
     @bot.message_handler(commands=["id"])
@@ -65,11 +73,11 @@ if bot:
         if lead:
             update_lead(lead["id"], {"phone": phone, "name": name or lead.get("name", "")})
         else:
-            create_lead({
+            new_lead = create_lead({
                 "name": name, "phone": phone, "stage": "cold",
                 "channel": "telegram", "externalId": chat_id,
             })
-            notify_admin(f"🆕 Новий лід (Telegram): {name}, {phone}")
+            _notify_new_lead("🆕 Новий лід (Telegram): ", new_lead, f"{name}, {phone}")
         bot.send_message(chat_id, ACK, reply_markup=types.ReplyKeyboardRemove())
 
     @bot.message_handler(func=lambda m: True, content_types=["text"])
@@ -79,13 +87,13 @@ if bot:
         phone_match = PHONE_RE.search(text)
         lead = find_by_channel("telegram", chat_id)
         if not lead:
-            create_lead({
+            new_lead = create_lead({
                 "name": message.from_user.full_name or "",
                 "phone": phone_match.group(1) if phone_match else "",
                 "stage": "cold", "channel": "telegram", "externalId": chat_id,
                 "notes": text,
             })
-            notify_admin(f"🆕 Новий лід (Telegram): {message.from_user.full_name or chat_id}\n{text}")
+            _notify_new_lead("🆕 Новий лід (Telegram): ", new_lead, f"{message.from_user.full_name or chat_id}\n{text}")
         else:
             updates = {"notes": ((lead.get("notes") or "") + "\n" + text).strip()}
             if phone_match and not lead.get("phone"):
