@@ -122,6 +122,7 @@ DEFAULT_SETTINGS = {
     "reengageMonths": "6",
     "digestHour": "9",
     "enableDailyDigest": "false",
+    "staleDays": "7",
 }
 
 

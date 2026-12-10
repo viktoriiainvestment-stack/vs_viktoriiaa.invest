@@ -231,6 +231,8 @@
     font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px;
     background:var(--accent-soft); color:var(--accent); }
   .badge.outline{background:transparent; border:1px solid var(--line); color:var(--ink-soft);}
+  .badge.stale-badge.warn{background:color-mix(in srgb, var(--stage-qualification) 18%, transparent); color:var(--stage-qualification);}
+  .badge.stale-badge.danger{background:color-mix(in srgb, var(--danger) 14%, transparent); color:var(--danger);}
   .card-foot{display:flex; align-items:center; justify-content:space-between; margin-top:2px;}
   .stepper{display:flex; gap:4px;}
   .stepper button{
@@ -497,6 +499,8 @@
       <label for="taskMonthFilter">Місяць:</label>
       <select id="taskMonthFilter"><option value="">Усі місяці</option></select>
     </div>
+    <h3 class="tasks-section-title">⏳ Застояні ліди — давно без оновлення картки</h3>
+    <div class="tasks-list" id="staleList"></div>
     <h3 class="tasks-section-title">📋 Мої завдання — зателефонувати/написати самій</h3>
     <div class="tasks-list" id="tasksList"></div>
     <h3 class="tasks-section-title">📣 Розсилка — налаштувати й надіслати «Не актуально» лідам</h3>
@@ -544,6 +548,10 @@
       <div class="field">
         <label for="st-digest-hour">Година щоденного дайджесту завдань (0–23)</label>
         <input id="st-digest-hour" type="number" min="0" max="23" step="1">
+      </div>
+      <div class="field">
+        <label for="st-stale-days">Через скільки днів без оновлення лід вважати «застояним»</label>
+        <input id="st-stale-days" type="number" min="1" max="60" step="1">
       </div>
       <label style="display:flex; align-items:center; gap:8px; font-size:13.5px; cursor:pointer;">
         <input id="st-digest-enabled" type="checkbox" style="width:auto;">
@@ -881,6 +889,7 @@
   const settingsView = document.getElementById('settingsView');
   const tasksListEl = document.getElementById('tasksList');
   const broadcastListEl = document.getElementById('broadcastList');
+  const staleListEl = document.getElementById('staleList');
   const dealsListEl = document.getElementById('dealsList');
   const inactiveListEl = document.getElementById('inactiveList');
   const taskMonthFilterEl = document.getElementById('taskMonthFilter');
@@ -1224,6 +1233,30 @@
     return new Date().toISOString().slice(0,10);
   }
 
+  // «Застояний» лід — давно (crmSettings.staleDays) ніхто не чіпав
+  // картку. Рахуємо за updatedAt (сервер сам його оновлює при будь-якій
+  // зміні), не плутати з nextActionAt (конкретне заплановане завдання) —
+  // лід може не мати жодного завдання і все одно мовчки «гнити».
+  // Угоди (client) і архів (inactive) з цієї логіки виключені — вони
+  // й так закриті чи мають свій окремий цикл нагадувань.
+  function daysSinceUpdate(l){
+    if(!l.updatedAt) return null;
+    const ms = Date.now() - new Date(l.updatedAt).getTime();
+    return Math.floor(ms / 86400000);
+  }
+  function isStaleLead(l){
+    if(['client','inactive'].includes(l.stage)) return false;
+    const days = daysSinceUpdate(l);
+    return days !== null && days >= (Number(crmSettings.staleDays) || 7);
+  }
+  function staleBadgeHtml(l){
+    const days = daysSinceUpdate(l);
+    if(!isStaleLead(l)) return '';
+    const threshold = Number(crmSettings.staleDays) || 7;
+    const cls = days >= threshold * 2 ? 'danger' : 'warn';
+    return `<span class="badge stale-badge ${cls}">⏳ ${days} дн. без оновлення</span>`;
+  }
+
   function parseCommission(text){
     if(!text) return 0;
     let sum = 0;
@@ -1378,6 +1411,7 @@
         ${snippet ? `<div class="snippet">${esc(snippet)}</div>` : ''}
         ${taskPill}
         <div class="badges">
+          ${staleBadgeHtml(l)}
           ${l.channel && CHANNEL_LABEL[l.channel] ? `<span class="badge outline">${CHANNEL_LABEL[l.channel]}</span>` : ''}
           ${l.offer ? `<span class="badge">${esc(l.offer)}</span>` : ''}
           ${l.diagnosis ? `<span class="badge outline">${esc(l.diagnosis)}</span>` : ''}
@@ -1430,6 +1464,19 @@
     `;
   }
 
+  function staleRowHtml(l){
+    const days = daysSinceUpdate(l);
+    const threshold = Number(crmSettings.staleDays) || 7;
+    return `
+      <div class="task-list-row ${days >= threshold * 2 ? 'overdue' : ''}" data-id="${esc(l.id)}">
+        <span class="badge" style="background:var(--accent-soft); color:var(--accent);">${esc(stageLabel(l.stage))}</span>
+        <span class="twho">${esc(l.name || l.phone || '(без імені)')}</span>
+        <span class="twhat">${esc(l.offer || l.leadSource || '')}</span>
+        <span class="twhen">⏳ ${days} дн. без оновлення</span>
+      </div>
+    `;
+  }
+
   function renderTasksView(){
     const withTasks = visibleLeads().filter(l => l.nextActionAt && matchesQuery(l));
     populateMonthFilter(
@@ -1450,6 +1497,12 @@
       : '<div class="empty-state">Немає завдань за цей період</div>';
     broadcastListEl.innerHTML = broadcastTasks.length ? broadcastTasks.map(l => taskRowHtml(l, today)).join('')
       : '<div class="empty-state">Немає розсилок за цей період</div>';
+
+    const stale = visibleLeads()
+      .filter(l => matchesQuery(l) && isStaleLead(l))
+      .sort((a,b) => daysSinceUpdate(b) - daysSinceUpdate(a));
+    staleListEl.innerHTML = stale.length ? stale.map(staleRowHtml).join('')
+      : '<div class="empty-state">Немає застояних лідів 🎉</div>';
   }
 
   function renderDealsView(){
@@ -2129,6 +2182,10 @@
     const row = e.target.closest('.task-list-row');
     if(row){ const lead = leads.find(l=>l.id===Number(row.dataset.id)); if(lead) openDrawer(lead, true); }
   });
+  staleListEl.addEventListener('click', (e)=>{
+    const row = e.target.closest('.task-list-row');
+    if(row){ const lead = leads.find(l=>l.id===Number(row.dataset.id)); if(lead) openDrawer(lead, true); }
+  });
   dealsListEl.addEventListener('click', (e)=>{
     const row = e.target.closest('.task-list-row');
     if(row){ const lead = leads.find(l=>l.id===Number(row.dataset.id)); if(lead) openDrawer(lead); }
@@ -2302,7 +2359,7 @@
   });
 
   // ---- налаштування ----
-  let crmSettings = {reengageMonths: 6, digestHour: 9, enableDailyDigest: false};
+  let crmSettings = {reengageMonths: 6, digestHour: 9, enableDailyDigest: false, staleDays: 7};
 
   async function loadSettings(){
     try{
@@ -2311,11 +2368,13 @@
         reengageMonths: Number(s.reengageMonths) || 6,
         digestHour: Number(s.digestHour) || 9,
         enableDailyDigest: s.enableDailyDigest === 'true',
+        staleDays: Number(s.staleDays) || 7,
       };
     }catch(e){ console.error(e); }
     document.getElementById('st-reengage').value = crmSettings.reengageMonths;
     document.getElementById('st-digest-hour').value = crmSettings.digestHour;
     document.getElementById('st-digest-enabled').checked = crmSettings.enableDailyDigest;
+    document.getElementById('st-stale-days').value = crmSettings.staleDays;
     document.getElementById('inactiveHint').textContent =
       `Ліди зі статусом «Не актуально». Раз на ${crmSettings.reengageMonths} міс. кожному автоматично ставиться нагадування зв'язатись знову — воно зʼявиться у «Задачах».`;
   }
@@ -2325,6 +2384,7 @@
       reengageMonths: String(Number(document.getElementById('st-reengage').value) || 6),
       digestHour: String(Number(document.getElementById('st-digest-hour').value) || 9),
       enableDailyDigest: document.getElementById('st-digest-enabled').checked ? 'true' : 'false',
+      staleDays: String(Number(document.getElementById('st-stale-days').value) || 7),
     };
     try{
       await apiFetch('/api/settings', {method:'PATCH', body: JSON.stringify(data)});
@@ -2332,9 +2392,12 @@
         reengageMonths: Number(data.reengageMonths),
         digestHour: Number(data.digestHour),
         enableDailyDigest: data.enableDailyDigest === 'true',
+        staleDays: Number(data.staleDays),
       };
       document.getElementById('inactiveHint').textContent =
         `Ліди зі статусом «Не актуально». Раз на ${crmSettings.reengageMonths} міс. кожному автоматично ставиться нагадування зв'язатись знову — воно зʼявиться у «Задачах».`;
+      renderBoard();
+      renderTasksView();
       const hint = document.getElementById('settingsSavedHint');
       hint.textContent = 'Збережено ✅';
       setTimeout(()=>{ hint.textContent = ''; }, 2500);
